@@ -1,81 +1,21 @@
-const CACHE_NAME = 'ke-abogados-v2';
-const ASSETS = [
-  './ke-app.html',
-  './manifest.json',
-];
-
-// Install: cache all assets
-self.addEventListener('install', function(event) {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(function(cache) {
-      return cache.addAll(ASSETS);
-    })
-  );
-  self.skipWaiting();
+// Service worker de KE Estudio: primero busca la versión nueva en internet (así las actualizaciones llegan siempre)
+// y, si no hay conexión, usa la última copia guardada.
+var CACHE = 'ke-estudio-v2';
+self.addEventListener('install', function () { self.skipWaiting(); });
+self.addEventListener('activate', function (e) {
+  e.waitUntil(caches.keys().then(function (ks) {
+    return Promise.all(ks.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); }));
+  }).then(function () { return self.clients.claim(); }));
 });
-
-// Activate: clean old caches
-self.addEventListener('activate', function(event) {
-  event.waitUntil(
-    caches.keys().then(function(keys) {
-      return Promise.all(
-        keys.filter(function(k) { return k !== CACHE_NAME; })
-            .map(function(k) { return caches.delete(k); })
-      );
-    })
-  );
-  self.clients.claim();
-});
-
-// Fetch: serve from cache, fallback to network
-self.addEventListener('fetch', function(event) {
-  event.respondWith(
-    caches.match(event.request).then(function(cached) {
-      if (cached) return cached;
-      return fetch(event.request).then(function(response) {
-        // Cache Google Fonts and other external assets
-        if (event.request.url.includes('fonts.googleapis') ||
-            event.request.url.includes('fonts.gstatic')) {
-          var clone = response.clone();
-          caches.open(CACHE_NAME).then(function(cache) {
-            cache.put(event.request, clone);
-          });
-        }
-        return response;
-      }).catch(function() {
-        // Offline fallback
-        return caches.match('./ke-app.html');
-      });
-    })
-  );
-});
-
-// Background sync for when connection is restored
-self.addEventListener('sync', function(event) {
-  if (event.tag === 'sync-data') {
-    console.log('Background sync triggered');
-  }
-});
-
-// Push notifications
-self.addEventListener('push', function(event) {
-  var data = event.data ? event.data.json() : {};
-  var title = data.title || 'Karina Elena Abogados';
-  var options = {
-    body: data.body || 'Tenés una nueva notificación',
-    icon: './icon-192.png',
-    badge: './icon-192.png',
-    vibrate: [100, 50, 100],
-    data: { url: data.url || './ke-app.html' }
-  };
-  event.waitUntil(
-    self.registration.showNotification(title, options)
-  );
-});
-
-self.addEventListener('notificationclick', function(event) {
-  event.notification.close();
-  event.waitUntil(
-    clients.openWindow(event.notification.data.url)
-  );
+self.addEventListener('fetch', function (e) {
+  if (e.request.method !== 'GET') return;
+  var u = new URL(e.request.url);
+  if (u.origin !== location.origin) return;
+  e.respondWith(fetch(e.request).then(function (r) {
+    var copia = r.clone();
+    caches.open(CACHE).then(function (c) { c.put(e.request, copia); });
+    return r;
+  }).catch(function () {
+    return caches.match(e.request).then(function (m) { return m || caches.match('./'); });
+  }));
 });
