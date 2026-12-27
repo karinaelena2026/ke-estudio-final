@@ -1549,7 +1549,7 @@ body.light .clock-date,body.light .greet-time{color:var(--text2)}
   <div class="cw-hdr">
     <div class="cw-back" onclick="closeChatWin()">‹</div>
     <div class="cw-av" id="cwAv"></div>
-    <div style="flex:1"><div class="cw-name" id="cwName"></div><div class="cw-status">● En línea</div></div>
+    <div style="flex:1"><div class="cw-name" id="cwName"></div><div class="cw-status" id="cwStatus"></div></div>
   </div>
   <div class="messages" id="messages"></div>
   <div class="chat-bar">
@@ -1730,9 +1730,10 @@ function startCloud() {
   try { initCloudSync(); } catch (e) { console.log('Firebase no disponible:', e); }
   try { initSolicitudesListener(); } catch (e) { console.log('Firebase no disponible:', e); }
   try { iniciarChat(); } catch (e) { console.log('Chat no disponible:', e); }
+  try { iniciarPresencia(); } catch (e) { console.log('Presencia no disponible:', e); }
 }
 function stopCloud() {
-  try { detenerChat(); } catch (e) {}
+  try { detenerChat(); detenerPresencia(); } catch (e) {}
   cloudUnsubs.forEach(function(u) { try { u(); } catch (e) {} });
   cloudUnsubs = [];
   cloudStarted = false;
@@ -4561,8 +4562,8 @@ function renderEquipo() {
 
     // Sesión
     var sesion = DB.sesiones ? DB.sesiones[uid_] : null;
-    var isOnline = sesion && sesion.online;
-    var ultimaCon = sesion && sesion.ultimaConexion ? new Date(sesion.ultimaConexion) : null;
+    var isOnline = presenciaEnLinea(uid_);
+    var ultimaCon = presencia[uid_] ? new Date(presencia[uid_]) : (sesion && sesion.ultimaConexion ? new Date(sesion.ultimaConexion) : null);
     var ultimaConStr = ultimaCon ? ultimaCon.toLocaleDateString('es-AR') + ' · ' + ultimaCon.toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'}) : 'Nunca';
     var dispositivo = sesion && sesion.dispositivo ? sesion.dispositivo : '—';
     var onlineDot = isOnline ? '<span style="width:8px;height:8px;border-radius:50%;background:#27AE60;display:inline-block;margin-right:4px"></span>' : '<span style="width:8px;height:8px;border-radius:50%;background:var(--text3);display:inline-block;margin-right:4px"></span>';
@@ -4951,6 +4952,7 @@ function trackSession(uid) {
     saveDB();
     // Marcar offline al cerrar
     window.addEventListener('beforeunload', function() {
+      try { presenciaApagar(); } catch (e) {}
       if (DB.sesiones && DB.sesiones[uid]) {
         DB.sesiones[uid].online = false;
         saveDB();
@@ -5017,7 +5019,7 @@ function startApp(uid) {
 }
 
 function doLogout() {
-  try { stopCloud(); var fbo = window.__firebase; if (fbo && fbo.auth) fbo.signOutFn(fbo.auth); } catch (e) {}
+  try { var _off = presenciaApagar(); stopCloud(); var fbo = window.__firebase; if (fbo && fbo.auth) _off.then(function() { return fbo.signOutFn(fbo.auth); }); } catch (e) {}
   if (clockInterval) { clearInterval(clockInterval); clockInterval = null; }
   currentUser = null;
   pendingUser = null;
@@ -5366,6 +5368,59 @@ function submitTask() {
   showToast('📨 Tarea enviada a ' + names.join(' y '));
 }
 
+// ── PRESENCIA (quién está conectado de verdad) ──
+// Cada app abierta avisa cada minuto "estoy acá" en la colección "presencia". Alguien está en línea si avisó hace menos de 2 min y medio.
+var presencia = {};
+var PRES_VENCE = 150000;
+function presenciaEnLinea(uid) { return (Date.now() - (presencia[uid] || 0)) < PRES_VENCE; }
+function presenciaTexto(uid) {
+  var ts = presencia[uid] || 0;
+  if (presenciaEnLinea(uid)) return 'En línea';
+  if (!ts) {
+    var s = DB.sesiones && DB.sesiones[uid] && DB.sesiones[uid].ultimaConexion ? new Date(DB.sesiones[uid].ultimaConexion).getTime() : 0;
+    if (!s) return 'Todavía no entró';
+    ts = s;
+  }
+  var d = new Date(ts);
+  return 'Últ. vez ' + (chatDiaTexto(ts) === 'Hoy' ? 'hoy' : chatDiaTexto(ts).toLowerCase()) + ' ' + chatHora(ts);
+}
+function presenciaLatido() {
+  var fb = window.__firebase;
+  if (!fb || !currentUser) return Promise.resolve();
+  return fb.setDoc(fb.doc(fb.db, 'presencia', currentUser), { ts: Date.now() }).catch(function() {});
+}
+function presenciaApagar() {
+  var fb = window.__firebase;
+  if (!fb || !currentUser) return Promise.resolve();
+  return fb.setDoc(fb.doc(fb.db, 'presencia', currentUser), { ts: 0 }).catch(function() {});
+}
+function iniciarPresencia() {
+  var fb = window.__firebase;
+  if (!fb || !currentUser) return;
+  presenciaLatido();
+  if (window.__presTimer) clearInterval(window.__presTimer);
+  window.__presTimer = setInterval(presenciaLatido, 60000);
+  document.addEventListener('visibilitychange', function() { if (!document.hidden) presenciaLatido(); });
+  trackSnap(fb, fb.collection(fb.db, 'presencia'), function(snap) {
+    snap.forEach(function(d) { var v = d.data(); presencia[d.id] = v && v.ts ? v.ts : 0; });
+    actualizarEstadoChat();
+    try { if (document.getElementById('screen-equipo').classList.contains('active')) renderEquipo(); } catch (e) {}
+  }, function() {});
+}
+function detenerPresencia() { if (window.__presTimer) { clearInterval(window.__presTimer); window.__presTimer = null; } presencia = {}; }
+function actualizarEstadoChat() {
+  var el = document.getElementById('cwStatus');
+  if (!el || !activeChatUid) return;
+  var txt, on;
+  if (activeChatUid === 'oficina') {
+    var n = 0, tot = 0;
+    for (var k in USERS) { if (k === currentUser) continue; tot++; if (presenciaEnLinea(k)) n++; }
+    txt = n ? n + ' de ' + tot + ' en línea' : 'Nadie más en línea'; on = n > 0;
+  } else { txt = presenciaTexto(activeChatUid); on = presenciaEnLinea(activeChatUid); }
+  el.textContent = (on ? '● ' : '') + txt;
+  el.style.color = on ? 'var(--success)' : 'var(--text3)';
+}
+
 // ── CHAT EN TIEMPO REAL (Firestore) ──
 // Cada conversación es una "sala" en Firestore: chats/<sala>/mensajes. Hay una sala por cada par de personas y una sala grupal "Oficina".
 var chatContactos = null;
@@ -5476,6 +5531,7 @@ function openChat(uid) {
   var av = document.getElementById('cwAv');
   av.style.background = c.bg; av.style.color = '#0D0D0D'; av.textContent = c.ini;
   document.getElementById('chatWindow').classList.add('show');
+  actualizarEstadoChat();
   renderMsgs(c);
   buildContacts();
   actualizarBadgeChat();
