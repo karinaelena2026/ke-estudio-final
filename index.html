@@ -1,21 +1,25 @@
 <!DOCTYPE html>
-<html>
+<html lang="es">
 <head>
-<meta charset="UTF-8">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0D0D0D">
 <title>Karina Elena Estudio Jurídico</title>
+<link rel="manifest" href="manifest.json">
+<style>html,body{margin:0;background:#0D0D0D;color:#C9A96E;font-family:Arial,sans-serif;text-align:center}body{padding-top:40vh}a{color:#C9A96E}</style>
 <script>
-  // Redirige automáticamente según el tamaño de pantalla
-  if (window.innerWidth >= 768) {
-    window.location.replace('./ke-desktop.html');
-  } else {
-    window.location.replace('./ke-app.html');
-  }
+// Celular (pantalla chica) -> versión celular. Compu / tablet grande -> versión compu.
+// Se mide la pantalla física (screen), no el ancho de la ventana: en iPhone, sin esto, el ancho
+// inicial es 980 px y mandaba la versión de compu al celular.
+(function () {
+  var lado = Math.min(window.screen.width || 0, window.screen.height || 0);
+  var celular = (lado > 0 && lado < 768) || /iPhone|iPod|Android.+Mobile|Windows Phone/i.test(navigator.userAgent);
+  window.location.replace(celular ? './ke-app.html' : './ke-desktop.html');
+})();
 </script>
 </head>
-<body style="background:#0D0D0D;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
-  <div style="text-align:center;color:#C9A96E;font-family:serif">
-    <div style="font-size:32px;margin-bottom:8px">KE</div>
-    <div style="font-size:12px;letter-spacing:2px">Cargando...</div>
-  </div>
+<body>
+<p>Abriendo la app...</p>
+<noscript><p><a href="./ke-app.html">Versión celular</a> · <a href="./ke-desktop.html">Versión compu</a></p></noscript>
 </body>
 </html>
